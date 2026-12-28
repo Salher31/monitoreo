@@ -1,3 +1,4 @@
+/** @OnlyCurrentDoc */
 // Monitoreo Logístico - base de datos en esta hoja de Google
 var TZ = 'America/Tegucigalpa';
 var HOJAS = {
