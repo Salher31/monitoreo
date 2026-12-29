@@ -5,7 +5,8 @@ var HOJAS = {
   Volquetas: ['placa', 'm3', 'activa'],
   Viajes: ['id', 'fecha', 'hora', 'marca_tiempo', 'placa', 'm3', 'anulada', 'motivo'],
   Hoy: ['fecha', 'placa'],
-  Ajustes: ['ajuste', 'valor']
+  Ajustes: ['ajuste', 'valor'],
+  Cambios: ['marca_tiempo', 'fecha', 'hora', 'placa', 'm3_antes', 'm3_ahora', 'viajes_afectados']
 };
 var MOTIVOS = ['Toqué por error', 'No salió', 'Era otra placa'];
 
@@ -44,22 +45,41 @@ function ajuste_(k) {
 function fecha_(ms) { return Utilities.formatDate(new Date(ms), TZ, 'yyyy-MM-dd'); }
 function hora_(ms) { return Utilities.formatDate(new Date(ms), TZ, 'HH:mm'); }
 
+// El catálogo manda: celda vacía = falta el dato
+function num_(x) { return x === '' || x === null ? null : Number(x); }
+
 function estado_() {
   var ahora = Date.now(), hoy = fecha_(ahora);
   var min = Number(ajuste_('minutos_repetido'));
+  var catalogo = filas_('Volquetas'), m3 = {};
+  catalogo.forEach(function (r) { m3[r[0]] = num_(r[1]); });
   return {
+    v: 2,
+    cambios: (hoja_('Cambios') ? filas_('Cambios') : []).map(function (r) {
+      var t = Number(r[0]);
+      return { f: fecha_(t), h: hora_(t), p: String(r[3]), antes: num_(r[4]), ahora: num_(r[5]), n: Number(r[6]) };
+    }),
     hoy: hoy,
     ahora: ahora,
     minutos: min >= 0 && ajuste_('minutos_repetido') !== '' ? min : 10,
-    volquetas: filas_('Volquetas').filter(function (r) { return r[2] !== 'no'; })
-      .map(function (r) { return { placa: String(r[0]), m3: Number(r[1]) }; }),
+    volquetas: catalogo.filter(function (r) { return r[2] !== 'no'; })
+      .map(function (r) { return { placa: String(r[0]), m3: num_(r[1]) }; }),
     enHoy: filas_('Hoy').filter(function (r) { return r[0] === 'd' + hoy; }).map(function (r) { return String(r[1]); }),
     viajes: filas_('Viajes').map(function (r) {
       var t = Number(r[3]), a = r[6] ? Number(r[6]) : 0;
-      return { id: String(r[0]), t: t, f: fecha_(t), h: hora_(t), p: String(r[4]), m3: Number(r[5]),
+      return { id: String(r[0]), t: t, f: fecha_(t), h: hora_(t), p: String(r[4]), m3: m3.hasOwnProperty(r[4]) ? m3[r[4]] : num_(r[5]),
                a: a ? hora_(a) : '', motivo: String(r[7] || '') };
     })
   };
+}
+
+// Un cambio de m³ se aplica a todos los viajes de la placa y queda anotado
+function aplicarM3_(placa, antes, ahora) {
+  var v = filas_('Viajes'), n = v.filter(function (r) { return r[4] === placa; }).length;
+  if (n) hoja_('Viajes').getRange(2, 6, v.length, 1).setValues(v.map(function (r) { return [r[4] === placa ? ahora : r[5]]; }));
+  if (!hoja_('Cambios')) SpreadsheetApp.getActive().insertSheet('Cambios').appendRow(HOJAS.Cambios);
+  var t = Date.now();
+  hoja_('Cambios').appendRow([t, fecha_(t), hora_(t), placa, antes, ahora, n]);
 }
 
 function doPost(e) {
@@ -90,10 +110,14 @@ function accion_(q) {
   var hoy = fecha_(Date.now());
 
   if (q.op === 'volqueta') {
-    var m3 = Number(q.m3);
+    var vacio = q.m3 === '' || q.m3 === null || q.m3 === undefined;
+    var m3 = vacio ? '' : Number(q.m3);
     if (!/^[A-Z]{3}\d{4}$/.test(placa)) throw new Error('La placa son 3 letras y 4 números');
-    if (!(m3 >= 1 && m3 <= 30)) throw new Error('Los m³ deben estar entre 1 y 30');
+    if (!vacio && !(m3 >= 1 && m3 <= 30)) throw new Error('Los m³ deben estar entre 1 y 30');
     if (q.nueva && activa) throw new Error('Esa placa ya está en el catálogo');
+    var antes = activa ? catalogo[i][1] : '';
+    if (vacio && antes !== '') throw new Error('Ya tiene m³: escribe el valor correcto');
+    if (activa && !vacio && (antes === '' || Number(antes) !== m3)) aplicarM3_(placa, antes, m3);
     if (i < 0) hoja_('Volquetas').appendRow([placa, m3, 'si']);
     else hoja_('Volquetas').getRange(i + 2, 2, 1, 2).setValues([[m3, 'si']]);
   } else if (q.op === 'quitar') {
@@ -115,7 +139,7 @@ function accion_(q) {
     var ultimo = 0;
     viajes.forEach(function (r) { if (r[4] === placa && !r[6]) ultimo = Math.max(ultimo, Number(r[3])); });
     if (!q.otro && ultimo && Math.abs(t - ultimo) < min * 60000) return { repetida: Math.floor(Math.abs(t - ultimo) / 60000) };
-    hoja_('Viajes').appendRow([id, fecha_(t), hora_(t), t, placa, Number(catalogo[i][1]), '', '']);
+    hoja_('Viajes').appendRow([id, fecha_(t), hora_(t), t, placa, catalogo[i][1], '', '']);
     return { guardada: id };
   } else if (q.op === 'anular') {
     if (MOTIVOS.indexOf(q.motivo) < 0) throw new Error('Elige un motivo');
