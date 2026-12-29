@@ -292,8 +292,13 @@ const ACC = {
 function entregar(blob, ext) {
   const nombre = 'Monitoreo ' + S.hoy + '.' + ext, f = new File([blob], nombre, { type: blob.type });
   cerrar();
-  if (navigator.canShare && navigator.canShare({ files: [f] })) return navigator.share({ files: [f] }).catch(() => {});
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre; a.click();
+  const bajar = () => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre; a.click();
+    toast('Descargado: ' + nombre);
+  };
+  // Hay navegadores que no dejan compartir Excel: en ese caso se descarga
+  if (navigator.canShare && navigator.canShare({ files: [f] })) return navigator.share({ files: [f] }).catch(e => { if (e.name !== 'AbortError') bajar(); });
+  bajar();
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
